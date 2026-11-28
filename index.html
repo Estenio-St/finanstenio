@@ -31,6 +31,11 @@ label{display:block;margin:14px 0 6px}
 .item .acoes button{padding:6px 9px;margin-left:4px}
 .menu{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:14px 0}
 .filtros{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
+.grupo{width:100%;background:var(--card);border:1px solid var(--bd);border-left:4px solid var(--y);border-radius:12px;padding:10px}
+.subs{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;padding-left:14px}
+#selCat button.mae{font-weight:700;border-color:#6b6280}
+#selCat button.sub{font-size:13px;padding:7px 12px;border-radius:99px;background:transparent;border-style:dashed;color:#cfc8dc}
+#selCat button.on{background:var(--y);border:1px solid var(--y);color:#1a1610}
 .aviso{background:var(--card);border:1px solid var(--err);border-radius:10px;padding:10px;margin-top:8px}
 #toast{position:fixed;left:16px;right:16px;top:12px;background:var(--y);color:#1a1610;border-radius:10px;padding:12px;text-align:center;font-weight:700}
 [hidden]{display:none!important}
@@ -140,6 +145,32 @@ function chips(el, nomes, sel, aoTocar) {
   [...el.children].forEach((b, i) => b.onclick = () => { aoTocar(nomes[i]); desenhar(); });
 }
 
+// Categorias agrupadas: cada mãe com as subcategorias logo abaixo; as mais usadas primeiro
+function desenharCategorias() {
+  const chave = s => semAcento(String(s || '')).trim();
+  const mapa = new Map(dados.categorias.map(c => [chave(c.cat), c]));
+  const ehMae = c => c.nivel === 'categoria' || !c.mae;
+  const topo = c => { let x = c, g = 0; while (x && !ehMae(x) && g++ < 10) x = mapa.get(chave(x.mae)); return x && ehMae(x) ? x : c; };
+  const lista = dados.categorias.filter(c => c.cat !== TRANSF && c.tipo !== (f.tipo === 'despesa' ? 'R' : 'D'));
+  if (f.id && f.cat && !lista.some(c => c.cat === f.cat)) lista.unshift(mapa.get(chave(f.cat)) || { cat: f.cat });
+  const grupos = new Map();
+  lista.forEach(c => {
+    const m = topo(c);
+    if (!grupos.has(m.cat)) grupos.set(m.cat, { mae: m.cat, subs: [] });
+    if (m.cat !== c.cat) grupos.get(m.cat).subs.push(c.cat);
+  });
+  const uso = n => dados.uso[n] || 0;
+  const ordem = (a, b) => uso(b) - uso(a) || a.localeCompare(b, 'pt-BR');
+  const total = g => g.subs.reduce((s, n) => s + uso(n), uso(g.mae));
+  const botao = (n, classe) => `<button type="button" class="${classe}${n === f.cat ? ' on' : ''}" data-c="${esc(n)}" aria-pressed="${n === f.cat}">${esc(n)}</button>`;
+  const todos = [...grupos.values()].sort((a, b) => total(b) - total(a) || a.mae.localeCompare(b.mae, 'pt-BR'));
+  // Primeiro os grupos com subcategorias, depois as categorias sem subdivisão
+  $('selCat').innerHTML = todos.filter(g => g.subs.length).map(g =>
+      `<div class="grupo">${botao(g.mae, 'mae')}<div class="subs">${g.subs.sort(ordem).map(n => botao(n, 'sub')).join('')}</div></div>`).join('')
+    + todos.filter(g => !g.subs.length).map(g => botao(g.mae, 'mae')).join('');
+  $('selCat').querySelectorAll('button').forEach(b => b.onclick = () => { f.cat = b.dataset.c; desenhar(); });
+}
+
 function desenhar() {
   const v = visao(), nomes = dados.contas.map(c => c.conta);
   // Ao editar, a conta da transação aparece mesmo que esteja desativada
@@ -159,10 +190,7 @@ function desenhar() {
   $('lbConta').textContent = transf ? 'Da conta' : 'Conta';
   chips($('selConta'), opcoes, f.conta, n => f.conta = n);
   chips($('selDestino'), opcoes.filter(n => n !== f.conta), f.destino, n => f.destino = n);
-  const cats = dados.categorias.filter(c => c.cat !== TRANSF && c.tipo !== (f.tipo === 'despesa' ? 'R' : 'D'))
-    .map(c => c.cat).sort((a, b) => (dados.uso[b] || 0) - (dados.uso[a] || 0) || a.localeCompare(b, 'pt-BR'));
-  if (f.id && f.cat && !cats.includes(f.cat)) cats.unshift(f.cat);
-  chips($('selCat'), cats, f.cat, n => f.cat = n);
+  desenharCategorias();
   $('salvar').textContent = f.id ? 'Salvar alteração' : 'Salvar';
   $('cancelar').hidden = !f.id;
   $('ajConta').innerHTML = nomes.map(n => `<option>${esc(n)}</option>`).join('');
@@ -300,7 +328,7 @@ $('form').onsubmit = e => {
 };
 $('cancelar').onclick = () => { limparForm(); desenhar(); voltar(); };
 // Depois de editar pelo histórico, volta ao mesmo ponto da lista
-function voltar() { if (volta === false) return; const y = volta; volta = false; tela = 'hist'; f.conta = ler('conta', ''); desenhar(); scrollTo(0, y); }
+function voltar() { if (volta === false) return; const y = volta; volta = false; tela = 'hist'; f.tipo = 'despesa'; f.conta = ler('conta', ''); desenhar(); scrollTo(0, y); }
 const abrir = t => { if (f.id) limparForm(); volta = false; tela = t; desenhar(); };
 $('vLancar').onclick = () => abrir('lancar');
 $('vHist').onclick = () => abrir('hist');
