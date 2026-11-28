@@ -28,14 +28,24 @@ label{display:block;margin:14px 0 6px}
 #salvar{position:sticky;bottom:8px;box-shadow:0 0 0 8px var(--bg);width:100%;margin-top:16px;padding:15px;background:var(--y);color:#1a1610;font-weight:700;border:0}
 .item{display:flex;gap:10px;align-items:center;justify-content:space-between;background:var(--card);border-radius:10px;padding:10px 12px;margin-top:8px}
 .pos{color:var(--ok)}.neg{color:var(--err)}
+.item .linha>span:first-child{white-space:nowrap}
 .item .acoes button{padding:6px 9px;margin-left:4px}
-.menu{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:14px 0}
+.menu{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:14px 0}
 .filtros{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
 .grupo{width:100%;background:var(--card);border:1px solid var(--bd);border-left:4px solid var(--y);border-radius:12px;padding:10px}
 .subs{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;padding-left:14px}
 #selCat button.mae{font-weight:700;border-color:#6b6280}
 #selCat button.sub{font-size:13px;padding:7px 12px;border-radius:99px;background:transparent;border-style:dashed;color:#cfc8dc}
 #selCat button.on{background:var(--y);border:1px solid var(--y);color:#1a1610}
+.orc{background:var(--card);border-radius:10px;padding:10px 12px;margin-top:8px}
+.orc .linha{align-items:baseline}
+.orc .filha{margin:10px 0 0 14px;font-size:13px}
+.barra{height:7px;background:var(--campo);border-radius:9px;overflow:hidden;margin:7px 0 5px}
+.barra i{display:block;height:100%;background:var(--ok)}
+.barra i.perto{background:var(--y)}.barra i.estourou{background:var(--err)}
+#selCat button.estourou:not(.on){border-color:var(--err)}
+#selCat button.estourou::after{content:' ●';color:var(--err)}
+#selCat button.on.estourou::after{color:#8f1d1d}
 .aviso{background:var(--card);border:1px solid var(--err);border-radius:10px;padding:10px;margin-top:8px}
 #toast{position:fixed;left:16px;right:16px;top:12px;background:var(--y);color:#1a1610;border-radius:10px;padding:12px;text-align:center;font-weight:700}
 [hidden]{display:none!important}
@@ -61,7 +71,7 @@ label{display:block;margin:14px 0 6px}
   <div id="contas"></div>
   <div id="erros"></div>
 
-  <nav class="menu"><button type="button" id="vLancar">Lançar</button><button type="button" id="vHist">Histórico</button></nav>
+  <nav class="menu"><button type="button" id="vLancar">Lançar</button><button type="button" id="vHist">Histórico</button><button type="button" id="vOrc">Orçamento</button></nav>
 
   <form id="form" autocomplete="off">
     <div class="tres" id="tipos">
@@ -73,6 +83,7 @@ label{display:block;margin:14px 0 6px}
     <label id="lbConta">Conta</label><div class="chips" id="selConta"></div>
     <div id="boxDestino"><label>Para a conta</label><div class="chips" id="selDestino"></div></div>
     <div id="boxCat"><label>Categoria</label><div class="chips" id="selCat"></div></div>
+    <div id="saldoOrc" role="status"></div>
     <label for="data">Data</label><input id="data" type="date">
     <label id="boxEstorno" class="linha" style="justify-content:flex-start"><input type="checkbox" id="estorno" style="width:auto"> <span id="lbEstorno"></span></label>
     <button id="salvar">Salvar</button>
@@ -88,6 +99,11 @@ label{display:block;margin:14px 0 6px}
       <button type="button" id="fLimpar">Limpar filtros</button>
     </div>
     <div id="resumo" class="mut" role="status"></div>
+  </section>
+
+  <section id="orcamento" hidden>
+    <select id="oMes" aria-label="Mês do orçamento"></select>
+    <div id="oLista"></div>
   </section>
 
   <h3 id="titulo"></h3>
@@ -145,9 +161,93 @@ function chips(el, nomes, sel, aoTocar) {
   [...el.children].forEach((b, i) => b.onclick = () => { aoTocar(nomes[i]); desenhar(); });
 }
 
+const chaveCat = s => semAcento(String(s || '')).replace(/\s+/g, ' ').trim();
+const nomeMes = m => m.split('-').reverse().join('/');
+
+// Previsto x realizado de despesas no mês, com as mesmas regras do app web:
+// só a conta principal (VR fica de fora), estornos descontam e a mãe soma as subcategorias
+function orcamentoDoMes(mes, itens) {
+  const regras = dados.regras || { principal: 'Carteira', vr: 'VR' };
+  const mapa = new Map(dados.categorias.map(c => [chaveCat(c.cat), c]));
+  const ehMae = c => c.nivel === 'categoria' || !c.mae;
+  const topo = c => { let x = c, g = 0; while (x && !ehMae(x) && g++ < 10) x = mapa.get(chaveCat(x.mae)); return x && ehMae(x) ? x : null; };
+  const real = new Map(), prev = new Map(), enc = new Set();
+  const somar = (m, k, v) => m.set(k, (m.get(k) || 0) + v);
+  itens.forEach(r => {
+    if (!r.data.startsWith(mes)) return;
+    r.linhas.forEach(l => {
+      const c = mapa.get(chaveCat(l.cat)), conta = chaveCat(l.conta);
+      if (c && c.tipo === 'D' && conta === chaveCat(regras.principal) && conta !== chaveCat(regras.vr)) somar(real, chaveCat(c.cat), -l.valor);
+    });
+  });
+  (dados.orcamento || []).forEach(o => {
+    if (o.mes !== mes) return;
+    somar(prev, chaveCat(o.cat), o.previsto);
+    if (o.encerrada) enc.add(chaveCat(o.cat));
+  });
+  const v = (m, c) => m.get(chaveCat(c.cat)) || 0;
+  return dados.categorias.filter(c => ehMae(c) && c.tipo === 'D').map(t => {
+    const filhos = dados.categorias.filter(c => c !== t && !ehMae(c) && topo(c) === t)
+      .map(c => ({ cat: c.cat, real: v(real, c), prev: v(prev, c) }));
+    const sf = filhos.reduce((s, x) => s + x.prev, 0);
+    return { cat: t.cat, filhos, enc: enc.has(chaveCat(t.cat)),
+      real: v(real, t) + filhos.reduce((s, x) => s + x.real, 0), prev: sf > 0.004 ? sf : v(prev, t) };
+  });
+}
+
+const estourou = x => x.prev > 0.004 && x.real - x.prev > 0.004;
+function situacao(x) {
+  if (x.prev <= 0.004) return 'sem orçamento neste mês';
+  const resta = x.prev - x.real;
+  if (resta < -0.004) return `<b class="neg">estourou ${brl(-resta)}</b>`;
+  return resta < 0.005 ? '<b>no limite</b>' : `<b class="pos">faltam ${brl(resta)}</b>`;
+}
+function medidor(nome, x, extra = '') {
+  const p = x.prev > 0.004 ? Math.max(0, x.real / x.prev) : 0;
+  const cor = estourou(x) ? 'estourou' : p >= 0.8 ? 'perto' : '';
+  return `<div class="linha"><b>${esc(nome)}${extra}</b><span>${situacao(x)}</span></div>`
+    + (x.prev > 0.004 ? `<div class="barra"><i class="${cor}" style="width:${Math.min(100, p * 100)}%"></i></div>` : '')
+    + `<div class="mut">gasto ${brl(x.real)}${x.prev > 0.004 ? ` de ${brl(x.prev)} (${Math.round(p * 100)}%)` : ''}</div>`;
+}
+
+function desenharOrcamento(itens) {
+  const sel = $('oMes'), atual = hoje().slice(0, 7);
+  const meses = [...new Set([atual, ...(dados.orcamento || []).map(o => o.mes), ...itens.map(r => r.data.slice(0, 7))])].filter(Boolean).sort().reverse();
+  const escolhido = meses.includes(sel.value) ? sel.value : atual;
+  sel.innerHTML = meses.map(m => `<option value="${esc(m)}">${esc(nomeMes(m))}</option>`).join('');
+  sel.value = escolhido;
+  if (!dados.orcamento) { $('oLista').innerHTML = '<p class="mut">Toque em ↻ com internet para carregar o orçamento.</p>'; return; }
+  const todos = orcamentoDoMes(escolhido, itens);
+  const peso = x => x.prev > 0.004 ? x.real / x.prev : -1;
+  const lista = todos.filter(x => x.prev > 0.004 || Math.abs(x.real) > 0.004).sort((a, b) => peso(b) - peso(a) || b.real - a.real);
+  const com = lista.filter(x => x.prev > 0.004), sem = lista.filter(x => x.prev <= 0.004);
+  const soma = (l, k) => l.reduce((s, x) => s + x[k], 0);
+  const total = { prev: soma(com, 'prev'), real: soma(com, 'real') };
+  const cartao = x => `<div class="orc">${medidor(x.cat, x, x.enc ? ' <span class="mut">· encerrada</span>' : '')}`
+    + x.filhos.filter(s => s.prev > 0.004 || Math.abs(s.real) > 0.004).map(s => `<div class="filha">${medidor(s.cat, s)}</div>`).join('') + '</div>';
+  $('oLista').innerHTML = (com.length ? `<div class="orc" style="border:1px solid var(--y)">${medidor('Total orçado', total)}</div>` : '<p class="mut">Sem orçamento definido neste mês.</p>')
+    + com.map(cartao).join('')
+    + (sem.length ? `<h3>Gastos sem orçamento: ${brl(soma(sem, 'real'))}</h3>` + sem.map(cartao).join('') : '');
+}
+
+// No lançamento: quanto resta na categoria escolhida (e na mãe) no mês da data informada
+function desenharSaldoOrc(grupos, mes) {
+  const el = $('saldoOrc');
+  el.innerHTML = '';
+  if (f.tipo !== 'despesa' || !f.cat || !dados.orcamento) return;
+  const g = grupos.find(x => x.cat === f.cat || x.filhos.some(s => s.cat === f.cat));
+  if (!g) return;
+  const sub = g.filhos.find(s => s.cat === f.cat);
+  const regras = dados.regras || { principal: 'Carteira' };
+  el.innerHTML = `<label>Orçamento de ${esc(nomeMes(mes))}</label><div class="orc">`
+    + (sub && sub.prev > 0.004 ? medidor(sub.cat, sub) + `<div class="filha">${medidor(g.cat, g)}</div>` : medidor(g.cat, g))
+    + (chaveCat(f.conta) !== chaveCat(regras.principal) ? `<div class="mut" style="margin-top:6px">Lançamentos na conta ${esc(f.conta)} não entram no orçamento.</div>` : '') + '</div>';
+}
+
 // Categorias agrupadas: cada mãe com as subcategorias logo abaixo; as mais usadas primeiro
-function desenharCategorias() {
-  const chave = s => semAcento(String(s || '')).trim();
+function desenharCategorias(grupoOrc) {
+  const chave = chaveCat;
+  const estouradas = new Set(grupoOrc.flatMap(g => [g, ...g.filhos]).filter(estourou).map(x => x.cat));
   const mapa = new Map(dados.categorias.map(c => [chave(c.cat), c]));
   const ehMae = c => c.nivel === 'categoria' || !c.mae;
   const topo = c => { let x = c, g = 0; while (x && !ehMae(x) && g++ < 10) x = mapa.get(chave(x.mae)); return x && ehMae(x) ? x : c; };
@@ -162,7 +262,7 @@ function desenharCategorias() {
   const uso = n => dados.uso[n] || 0;
   const ordem = (a, b) => uso(b) - uso(a) || a.localeCompare(b, 'pt-BR');
   const total = g => g.subs.reduce((s, n) => s + uso(n), uso(g.mae));
-  const botao = (n, classe) => `<button type="button" class="${classe}${n === f.cat ? ' on' : ''}" data-c="${esc(n)}" aria-pressed="${n === f.cat}">${esc(n)}</button>`;
+  const botao = (n, classe) => `<button type="button" class="${classe}${n === f.cat ? ' on' : ''}${f.tipo === 'despesa' && estouradas.has(n) ? ' estourou' : ''}" data-c="${esc(n)}" aria-pressed="${n === f.cat}">${esc(n)}</button>`;
   const todos = [...grupos.values()].sort((a, b) => total(b) - total(a) || a.mae.localeCompare(b.mae, 'pt-BR'));
   // Primeiro os grupos com subcategorias, depois as categorias sem subdivisão
   $('selCat').innerHTML = todos.filter(g => g.subs.length).map(g =>
@@ -190,7 +290,10 @@ function desenhar() {
   $('lbConta').textContent = transf ? 'Da conta' : 'Conta';
   chips($('selConta'), opcoes, f.conta, n => f.conta = n);
   chips($('selDestino'), opcoes.filter(n => n !== f.conta), f.destino, n => f.destino = n);
-  desenharCategorias();
+  const mesForm = ($('data').value || hoje()).slice(0, 7);
+  const grupoOrc = dados.orcamento ? orcamentoDoMes(mesForm, v.itens) : [];
+  desenharCategorias(grupoOrc);
+  desenharSaldoOrc(grupoOrc, mesForm);
   $('salvar').textContent = f.id ? 'Salvar alteração' : 'Salvar';
   $('cancelar').hidden = !f.id;
   $('ajConta').innerHTML = nomes.map(n => `<option>${esc(n)}</option>`).join('');
@@ -199,9 +302,11 @@ function desenhar() {
     + (erros.length ? '<button type="button" id="limpar" style="margin-top:8px">Entendi, limpar avisos</button>' : '');
   if (erros.length) $('limpar').onclick = () => { erros = []; gravar('erros', erros); desenhar(); };
 
-  const noHist = tela === 'hist';
-  $('form').hidden = noHist; $('hist').hidden = !noHist;
-  $('vLancar').className = noHist ? '' : 'on'; $('vHist').className = noHist ? 'on' : '';
+  const noHist = tela === 'hist', noOrc = tela === 'orc';
+  $('form').hidden = tela !== 'lancar'; $('hist').hidden = !noHist; $('orcamento').hidden = !noOrc;
+  $('titulo').hidden = $('lista').hidden = noOrc;
+  $('vLancar').className = tela === 'lancar' ? 'on' : ''; $('vHist').className = noHist ? 'on' : ''; $('vOrc').className = noOrc ? 'on' : '';
+  if (noOrc) desenharOrcamento(v.itens);
   $('titulo').textContent = noHist ? 'Transações' : 'Últimos lançamentos';
   const achados = noHist ? filtrar(v.itens) : v.itens;
   const itens = achados.slice(0, noHist ? limite : 10);
@@ -332,6 +437,9 @@ function voltar() { if (volta === false) return; const y = volta; volta = false;
 const abrir = t => { if (f.id) limparForm(); volta = false; tela = t; desenhar(); };
 $('vLancar').onclick = () => abrir('lancar');
 $('vHist').onclick = () => abrir('hist');
+$('vOrc').onclick = () => abrir('orc');
+$('oMes').onchange = desenhar;
+$('data').onchange = desenhar;
 ['busca', 'fCat', 'fConta', 'fMes'].forEach(id => $(id).oninput = () => { limite = 50; desenhar(); });
 $('fLimpar').onclick = () => { ['busca', 'fCat', 'fConta', 'fMes'].forEach(id => $(id).value = ''); limite = 50; desenhar(); };
 $('mais').onclick = () => { limite += 50; desenhar(); };
