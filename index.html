@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#121016">
+<title>Lançamentos</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icone-192.png">
+<style>
+:root{color-scheme:dark;--bg:#121016;--card:#1c1922;--campo:#25212d;--txt:#ece9f2;--mut:#9d96aa;--bd:#322c3c;--y:#f3ce32;--ok:#3ccf87;--err:#ff6b6b}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:15px system-ui,sans-serif}
+main{max-width:520px;margin:0 auto;padding:12px 16px 40px}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;background:var(--campo);border:1px solid var(--bd);border-radius:10px;padding:11px 12px}
+button.on{background:var(--y);border-color:var(--y);color:#1a1610;font-weight:700}
+input,select{width:100%;background:var(--campo);border:1px solid var(--bd);border-radius:10px;padding:11px}
+.linha{display:flex;gap:8px;align-items:center;justify-content:space-between}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.tres{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+#contas{display:flex;gap:8px;overflow-x:auto;margin:10px 0}
+#contas button{flex:1 0 auto;text-align:left}
+#contas small,.mut,label{color:var(--mut);font-size:13px}
+#contas b{display:block;font-size:16px;white-space:nowrap}
+label{display:block;margin:14px 0 6px}
+#valor{font-size:34px;font-weight:700;text-align:center}
+#salvar{position:sticky;bottom:8px;box-shadow:0 0 0 8px var(--bg);width:100%;margin-top:16px;padding:15px;background:var(--y);color:#1a1610;font-weight:700;border:0}
+.item{display:flex;gap:10px;align-items:center;justify-content:space-between;background:var(--card);border-radius:10px;padding:10px 12px;margin-top:8px}
+.pos{color:var(--ok)}.neg{color:var(--err)}
+.item .acoes button{padding:6px 9px;margin-left:4px}
+.menu{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:14px 0}
+.filtros{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
+.aviso{background:var(--card);border:1px solid var(--err);border-radius:10px;padding:10px;margin-top:8px}
+#toast{position:fixed;left:16px;right:16px;top:12px;background:var(--y);color:#1a1610;border-radius:10px;padding:12px;text-align:center;font-weight:700}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <div class="linha">
+    <span id="status" class="mut" role="status"></span>
+    <span><button id="sinc" aria-label="Sincronizar">↻</button> <button id="abrirCfg" aria-label="Configurações">⚙</button></span>
+  </div>
+
+  <section id="cfg" hidden>
+    <label for="url">Endereço do script (termina em /exec)</label><input id="url" inputmode="url" autocomplete="off">
+    <label for="token">Senha do app</label><input id="token" type="password" autocomplete="off">
+    <button id="salvarCfg" style="margin-top:10px">Salvar e conectar</button>
+    <div id="ajuste">
+      <label>Ajustar o saldo de uma conta (informe o saldo de hoje)</label>
+      <div class="linha"><select id="ajConta"></select><input id="ajSaldo" inputmode="decimal" placeholder="0,00"><button id="ajustar">Ajustar</button></div>
+    </div>
+  </section>
+
+  <div id="contas"></div>
+  <div id="erros"></div>
+
+  <nav class="menu"><button type="button" id="vLancar">Lançar</button><button type="button" id="vHist">Histórico</button></nav>
+
+  <form id="form" autocomplete="off">
+    <div class="tres" id="tipos">
+      <button type="button" data-t="despesa">Despesa</button>
+      <button type="button" data-t="receita">Receita</button>
+      <button type="button" data-t="transferencia">Transferência</button>
+    </div>
+    <label for="valor">Valor (R$)</label><input id="valor" inputmode="numeric" placeholder="0,00">
+    <label id="lbConta">Conta</label><div class="chips" id="selConta"></div>
+    <div id="boxDestino"><label>Para a conta</label><div class="chips" id="selDestino"></div></div>
+    <div id="boxCat"><label>Categoria</label><div class="chips" id="selCat"></div></div>
+    <label for="data">Data</label><input id="data" type="date">
+    <label id="boxEstorno" class="linha" style="justify-content:flex-start"><input type="checkbox" id="estorno" style="width:auto"> <span id="lbEstorno"></span></label>
+    <button id="salvar">Salvar</button>
+    <button type="button" id="cancelar" style="width:100%;margin-top:8px" hidden>Cancelar edição</button>
+  </form>
+
+  <section id="hist" hidden>
+    <input id="busca" type="search" placeholder="Buscar categoria, conta, valor ou data" aria-label="Buscar">
+    <div class="filtros">
+      <select id="fCat" aria-label="Filtrar por categoria"></select>
+      <select id="fConta" aria-label="Filtrar por conta"></select>
+      <select id="fMes" aria-label="Filtrar por mês"></select>
+      <button type="button" id="fLimpar">Limpar filtros</button>
+    </div>
+    <div id="resumo" class="mut" role="status"></div>
+  </section>
+
+  <h3 id="titulo"></h3>
+  <div id="lista"></div>
+  <button type="button" id="mais" style="width:100%;margin-top:8px" hidden>Mostrar mais</button>
+</main>
+<div id="toast" role="status" hidden></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const ler = (k, p) => { try { return JSON.parse(localStorage.getItem('lc_' + k)) ?? p; } catch (e) { return p; } };
+const gravar = (k, v) => localStorage.setItem('lc_' + k, JSON.stringify(v));
+const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const brl = n => n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const hoje = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
+const novoId = () => Date.now().toString(36) + '-' + Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, '0')).join('');
+const TRANSF = 'Transferência entre contas';
+
+let cfg = ler('cfg', { url: '', token: '' });
+let dados = ler('dados', { contas: [], categorias: [], uso: {}, transacoes: [] });
+dados.transacoes ||= [];
+let fila = ler('fila', []), erros = ler('erros', []);
+let f = { tipo: 'despesa', conta: ler('conta', ''), destino: '', cat: '', id: '' };
+let enviando = false, falha = '', tela = 'lancar', volta = false, limite = 50;
+
+function toast(t) { const e = $('toast'); e.textContent = t; e.hidden = false; clearTimeout(e.t); e.t = setTimeout(() => e.hidden = true, 2200); }
+
+// Linhas que uma operação grava na planilha
+function linhasDe(op) {
+  const v = Number(op.valor);
+  if (op.tipo === 'transferencia') return [{ cat: TRANSF, conta: op.conta, valor: -v }, { cat: TRANSF, conta: op.destino, valor: v }];
+  return [{ cat: op.cat, conta: op.conta, valor: (op.tipo === 'despesa') !== !!op.estorno ? -v : v }];
+}
+
+// Dados do servidor + o que ainda está na fila
+function visao() {
+  const saldos = {}; dados.contas.forEach(c => saldos[c.conta] = c.saldo);
+  let itens = dados.transacoes.map(r => ({ ...r }));
+  fila.forEach(op => {
+    if (op.op === 'calibrar') return;
+    const i = itens.findIndex(r => r.id === op.id);
+    if (i >= 0) { itens[i].linhas.forEach(l => saldos[l.conta] -= l.valor); itens.splice(i, 1); }
+    if (op.op === 'salvar') {
+      const linhas = linhasDe(op);
+      linhas.forEach(l => saldos[l.conta] += l.valor);
+      itens.unshift({ id: op.id, data: op.data, linhas, pendente: true });
+    }
+  });
+  itens.sort((a, b) => b.data.localeCompare(a.data));
+  return { saldos, itens };
+}
+
+function chips(el, nomes, sel, aoTocar) {
+  el.innerHTML = nomes.map(n => `<button type="button" class="${n === sel ? 'on' : ''}">${esc(n)}</button>`).join('');
+  [...el.children].forEach((b, i) => b.onclick = () => { aoTocar(nomes[i]); desenhar(); });
+}
+
+function desenhar() {
+  const v = visao(), nomes = dados.contas.map(c => c.conta);
+  // Ao editar, a conta da transação aparece mesmo que esteja desativada
+  const opcoes = [...new Set([...nomes, ...(f.id ? [f.conta, f.destino].filter(Boolean) : [])])];
+  if (!opcoes.includes(f.conta)) f.conta = nomes[0] || '';
+  if (!opcoes.includes(f.destino) || f.destino === f.conta) f.destino = opcoes.find(n => n !== f.conta) || '';
+
+  $('status').textContent = !cfg.url ? 'Configure em ⚙' : enviando ? 'Sincronizando…'
+    : (fila.length ? fila.length + ' aguardando envio' : 'Tudo enviado') + (!navigator.onLine ? ' · sem internet' : falha ? ' · ' + falha : '');
+  $('contas').innerHTML = nomes.map(n => `<button type="button"><small>${esc(n)}</small><b class="${v.saldos[n] < -0.004 ? 'neg' : ''}">${brl(v.saldos[n])}</b></button>`).join('');
+  [...$('contas').children].forEach((b, i) => b.onclick = () => { f.conta = nomes[i]; desenhar(); });
+
+  [...$('tipos').children].forEach(b => b.className = b.dataset.t === f.tipo ? 'on' : '');
+  const transf = f.tipo === 'transferencia';
+  $('boxDestino').hidden = !transf; $('boxCat').hidden = transf; $('boxEstorno').hidden = transf;
+  $('lbEstorno').textContent = f.tipo === 'despesa' ? 'É um estorno (dinheiro que voltou)' : 'É uma devolução ou perda (valor negativo)';
+  $('lbConta').textContent = transf ? 'Da conta' : 'Conta';
+  chips($('selConta'), opcoes, f.conta, n => f.conta = n);
+  chips($('selDestino'), opcoes.filter(n => n !== f.conta), f.destino, n => f.destino = n);
+  const cats = dados.categorias.filter(c => c.cat !== TRANSF && c.tipo !== (f.tipo === 'despesa' ? 'R' : 'D'))
+    .map(c => c.cat).sort((a, b) => (dados.uso[b] || 0) - (dados.uso[a] || 0) || a.localeCompare(b, 'pt-BR'));
+  if (f.id && f.cat && !cats.includes(f.cat)) cats.unshift(f.cat);
+  chips($('selCat'), cats, f.cat, n => f.cat = n);
+  $('salvar').textContent = f.id ? 'Salvar alteração' : 'Salvar';
+  $('cancelar').hidden = !f.id;
+  $('ajConta').innerHTML = nomes.map(n => `<option>${esc(n)}</option>`).join('');
+
+  $('erros').innerHTML = erros.map(e => `<div class="aviso">Não foi gravado: ${esc(e.texto)}<br><span class="mut">${esc(e.msg)}</span></div>`).join('')
+    + (erros.length ? '<button type="button" id="limpar" style="margin-top:8px">Entendi, limpar avisos</button>' : '');
+  if (erros.length) $('limpar').onclick = () => { erros = []; gravar('erros', erros); desenhar(); };
+
+  const noHist = tela === 'hist';
+  $('form').hidden = noHist; $('hist').hidden = !noHist;
+  $('vLancar').className = noHist ? '' : 'on'; $('vHist').className = noHist ? 'on' : '';
+  $('titulo').textContent = noHist ? 'Transações' : 'Últimos lançamentos';
+  const achados = noHist ? filtrar(v.itens) : v.itens;
+  const itens = achados.slice(0, noHist ? limite : 10);
+  $('mais').hidden = !noHist || achados.length <= itens.length;
+  $('lista').innerHTML = itens.map(r => {
+    const t = r.linhas.length === 2;
+    const de = t ? r.linhas.find(l => l.valor < 0) : r.linhas[0];
+    const para = t ? r.linhas.find(l => l.valor > 0) : null;
+    const quando = r.data.split('-').reverse().join('/');
+    return `<div class="item"><div><b>${t ? 'Transferência' : esc(de.cat)}</b><div class="mut">${quando} · ${esc(de.conta)}${para ? ' → ' + esc(para.conta) : ''}${r.pendente ? ' · ⏳ pendente' : ''}</div></div>
+      <div class="linha"><span class="${t ? '' : de.valor < 0 ? 'neg' : 'pos'}">${brl(t ? para.valor : de.valor)}</span>
+      <span class="acoes">${r.id ? '<button type="button" data-a="e" aria-label="Editar">✎</button><button type="button" data-a="x" aria-label="Excluir">🗑</button>' : ''}</span></div></div>`;
+  }).join('') || '<p class="mut">Nada por aqui ainda.</p>';
+  [...$('lista').querySelectorAll('button')].forEach(b => {
+    const r = itens[[...$('lista').children].indexOf(b.closest('.item'))];
+    b.onclick = () => b.dataset.a === 'e' ? editar(r) : excluir(r);
+  });
+}
+
+function opcoesDe(el, todos, valores, nome = x => x) {
+  const atual = el.value;
+  if (atual && !valores.includes(atual)) valores = [atual, ...valores];
+  el.innerHTML = `<option value="">${todos}</option>` + valores.map(x => `<option value="${esc(x)}">${esc(nome(x))}</option>`).join('');
+  el.value = atual;
+}
+const semAcento = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const num = n => Math.abs(n).toLocaleString('pt-BR', { minimumFractionDigits: 2 });
+
+// Aplica busca e filtros e atualiza as listas de opções e o resumo
+function filtrar(itens) {
+  const unicos = fn => [...new Set(itens.flatMap(fn))].filter(Boolean);
+  opcoesDe($('fCat'), 'Todas as categorias', unicos(r => r.linhas.map(l => l.cat)).sort((a, b) => a.localeCompare(b, 'pt-BR')));
+  opcoesDe($('fConta'), 'Todas as contas', unicos(r => r.linhas.map(l => l.conta)).sort());
+  opcoesDe($('fMes'), 'Todos os meses', unicos(r => [r.data.slice(0, 7)]).sort().reverse(), m => m.split('-').reverse().join('/'));
+  const cat = $('fCat').value, conta = $('fConta').value, mes = $('fMes').value;
+  const termos = semAcento($('busca').value).split(/\s+/).filter(Boolean);
+  const res = itens.filter(r => {
+    if (mes && !r.data.startsWith(mes)) return false;
+    if (!r.linhas.some(l => (!cat || l.cat === cat) && (!conta || l.conta === conta))) return false;
+    const texto = semAcento([r.data.split('-').reverse().join('/'),
+      ...r.linhas.flatMap(l => [l.cat, l.conta, num(l.valor), num(l.valor).replace(/\./g, '')])].join(' '));
+    return termos.every(t => texto.includes(t));
+  });
+  // Totais sem contar transferências
+  let entrou = 0, saiu = 0;
+  res.forEach(r => r.linhas.forEach(l => {
+    if (l.cat === TRANSF || (conta && l.conta !== conta) || (cat && l.cat !== cat)) return;
+    if (l.valor > 0) entrou += l.valor; else saiu -= l.valor;
+  }));
+  $('resumo').textContent = `${res.length} transações · entradas ${brl(entrou)} · saídas ${brl(saiu)}`;
+  return res;
+}
+
+function editar(r) {
+  const t = r.linhas.length === 2, a = t ? r.linhas.find(l => l.valor < 0) : r.linhas[0];
+  const cat = dados.categorias.find(c => c.cat === a.cat);
+  const tipo = t ? 'transferencia' : (cat && cat.tipo === 'R') || (!(cat && cat.tipo === 'D') && a.valor > 0) ? 'receita' : 'despesa';
+  volta = tela === 'hist' ? scrollY : false; tela = 'lancar';
+  f = { tipo, conta: a.conta, destino: t ? r.linhas.find(l => l.valor > 0).conta : '', cat: t ? '' : a.cat, id: r.id };
+  $('valor').value = Math.abs(a.valor).toLocaleString('pt-BR', { minimumFractionDigits: 2 });
+  $('data').value = r.data;
+  $('estorno').checked = !t && (tipo === 'despesa' ? a.valor > 0 : a.valor < 0);
+  desenhar(); scrollTo(0, 0);
+}
+
+function excluir(r) {
+  if (!confirm('Excluir este lançamento?')) return;
+  enfileirar({ op: 'excluir', id: r.id, texto: 'exclusão de ' + r.linhas[0].cat });
+}
+
+function enfileirar(op) {
+  op.qid = novoId();
+  try { gravar('fila', fila.concat(op)); } catch (e) { alert('Sem espaço no celular: o lançamento não foi salvo.'); return false; }
+  fila.push(op); desenhar(); sincronizar(); return true;
+}
+
+function limparForm() { f.id = ''; f.cat = ''; $('valor').value = ''; $('data').value = hoje(); $('estorno').checked = false; }
+
+async function sincronizar() {
+  if (enviando || !cfg.url || !cfg.token || !navigator.onLine) { desenhar(); return; }
+  enviando = true; falha = ''; desenhar();
+  const lote = fila.slice(0, 100);
+  const corte = new AbortController(), t = setTimeout(() => corte.abort(), 60000);
+  let ok = false;
+  try {
+    // Sem cabeçalhos extras: o Apps Script não aceita a verificação prévia (CORS)
+    const r = await fetch(cfg.url, { method: 'POST', body: JSON.stringify({ token: cfg.token, ops: lote }), signal: corte.signal });
+    const j = await r.json();
+    if (!j.ok) falha = j.msg || 'erro no script';
+    else {
+      const res = new Map(j.resultados.map(x => [x.qid, x]));
+      fila.forEach(op => { const x = res.get(op.qid); if (x && !x.ok) erros.push({ texto: op.texto, msg: x.msg }); });
+      fila = fila.filter(op => !res.has(op.qid));
+      dados = j.dados;
+      gravar('erros', erros); gravar('dados', dados); gravar('fila', fila);
+      ok = true;
+    }
+  } catch (e) { falha = 'não foi possível enviar'; }
+  clearTimeout(t); enviando = false; desenhar();
+  if (ok && fila.length) sincronizar();
+}
+
+$('tipos').onclick = e => { const t = e.target.dataset.t; if (t && t !== f.tipo) { f.tipo = t; f.cat = ''; desenhar(); } };
+// Digitação em centavos: 1234 vira 12,34
+$('valor').oninput = e => {
+  const n = Number(e.target.value.replace(/\D/g, '').slice(0, 11));
+  e.target.value = n ? (n / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2 }) : '';
+};
+$('form').onsubmit = e => {
+  e.preventDefault();
+  const valor = Number($('valor').value.replace(/\D/g, '')) / 100, transf = f.tipo === 'transferencia';
+  if (!valor) return toast('Informe o valor');
+  if (!f.conta) return toast('Conecte o app em ⚙ para carregar as contas');
+  if (transf && !f.destino) return toast('Escolha a conta de destino');
+  if (!transf && !f.cat) return toast('Escolha a categoria');
+  if (!$('data').value) return toast('Informe a data');
+  const op = { op: 'salvar', id: f.id || novoId(), tipo: f.tipo, valor, data: $('data').value, conta: f.conta,
+    destino: transf ? f.destino : '', cat: transf ? '' : f.cat, estorno: !transf && $('estorno').checked, editar: !!f.id };
+  op.texto = (transf ? 'Transferência' : f.cat) + ' ' + brl(valor) + ' em ' + op.data.split('-').reverse().join('/');
+  gravar('conta', f.conta);
+  const antes = { ...f };
+  limparForm();
+  if (enfileirar(op)) { toast('Salvo ✓'); voltar(); } else { f = antes; desenhar(); }
+};
+$('cancelar').onclick = () => { limparForm(); desenhar(); voltar(); };
+// Depois de editar pelo histórico, volta ao mesmo ponto da lista
+function voltar() { if (volta === false) return; const y = volta; volta = false; tela = 'hist'; f.conta = ler('conta', ''); desenhar(); scrollTo(0, y); }
+const abrir = t => { if (f.id) limparForm(); volta = false; tela = t; desenhar(); };
+$('vLancar').onclick = () => abrir('lancar');
+$('vHist').onclick = () => abrir('hist');
+['busca', 'fCat', 'fConta', 'fMes'].forEach(id => $(id).oninput = () => { limite = 50; desenhar(); });
+$('fLimpar').onclick = () => { ['busca', 'fCat', 'fConta', 'fMes'].forEach(id => $(id).value = ''); limite = 50; desenhar(); };
+$('mais').onclick = () => { limite += 50; desenhar(); };
+$('sinc').onclick = sincronizar;
+$('abrirCfg').onclick = () => $('cfg').hidden = !$('cfg').hidden;
+$('salvarCfg').onclick = () => {
+  const url = $('url').value.trim(), token = $('token').value.trim();
+  // A senha só é enviada para o Google
+  if (!/^https:\/\/script\.google\.com\/.+\/exec$/.test(url)) return toast('Endereço inválido');
+  if (!token) return toast('Informe a senha');
+  cfg = { url, token }; gravar('cfg', cfg); $('cfg').hidden = true; sincronizar();
+};
+$('ajustar').onclick = () => {
+  const s = $('ajSaldo').value.trim().replace(/\./g, '').replace(',', '.'), conta = $('ajConta').value;
+  if (!s || !isFinite(Number(s)) || !conta) return toast('Informe o saldo');
+  if (fila.length) return toast('Envie os pendentes antes de ajustar');
+  $('ajSaldo').value = ''; $('cfg').hidden = true;
+  enfileirar({ op: 'calibrar', conta, saldo: Number(s), texto: 'ajuste de saldo de ' + conta });
+};
+
+$('url').value = cfg.url; $('token').value = cfg.token; $('cfg').hidden = !!cfg.url;
+limparForm(); desenhar(); sincronizar();
+addEventListener('online', sincronizar);
+addEventListener('offline', desenhar);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { sincronizar(); } });
+setInterval(() => { if (fila.length) sincronizar(); }, 60000);
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+navigator.storage?.persist?.();
+</script>
+</body>
+</html>
