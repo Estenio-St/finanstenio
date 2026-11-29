@@ -42,10 +42,16 @@ label{display:block;margin:14px 0 6px}
 .orc .filha{margin:10px 0 0 14px;font-size:13px}
 .barra{height:7px;background:var(--campo);border-radius:9px;overflow:hidden;margin:7px 0 5px}
 .barra i{display:block;height:100%;background:var(--ok)}
-.barra i.perto{background:var(--y)}.barra i.estourou{background:var(--err)}
+.barra i.perto{background:#ffb020}.barra i.estourou{background:var(--err)}
 #selCat button.estourou:not(.on){border-color:var(--err)}
-#selCat button.estourou::after{content:' ●';color:var(--err)}
-#selCat button.on.estourou::after{color:#8f1d1d}
+.ponto,#selCat button[data-s]::after{display:inline-block;width:9px;height:9px;border-radius:50%;vertical-align:middle}
+#selCat button[data-s]::after{content:'';margin-left:7px}
+#selCat button.on[data-s]::after{box-shadow:0 0 0 2px #1a1610}
+[data-s=verde]::after,.ponto.verde{background:var(--ok)}
+[data-s=amarelo]::after,.ponto.amarelo{background:#ffb020}
+[data-s=vermelho]::after,.ponto.vermelho{background:var(--err)}
+[data-s=cinza]::after,.ponto.cinza{background:#77707f}
+#legenda{display:flex;flex-wrap:wrap;gap:4px 12px;margin-bottom:8px;font-size:12px;color:var(--mut)}
 .aviso{background:var(--card);border:1px solid var(--err);border-radius:10px;padding:10px;margin-top:8px}
 #toast{position:fixed;left:16px;right:16px;top:12px;background:var(--y);color:#1a1610;border-radius:10px;padding:12px;text-align:center;font-weight:700}
 [hidden]{display:none!important}
@@ -82,7 +88,7 @@ label{display:block;margin:14px 0 6px}
     <label for="valor">Valor (R$)</label><input id="valor" inputmode="numeric" placeholder="0,00">
     <label id="lbConta">Conta</label><div class="chips" id="selConta"></div>
     <div id="boxDestino"><label>Para a conta</label><div class="chips" id="selDestino"></div></div>
-    <div id="boxCat"><label>Categoria</label><div class="chips" id="selCat"></div></div>
+    <div id="boxCat"><label>Categoria</label><div id="legenda" hidden><span><i class="ponto verde"></i> sobrando</span><span><i class="ponto amarelo"></i> no limite (80% ou mais)</span><span><i class="ponto vermelho"></i> estourou</span><span><i class="ponto cinza"></i> sem orçamento</span></div><div class="chips" id="selCat"></div></div>
     <div id="saldoOrc" role="status"></div>
     <label for="data">Data</label><input id="data" type="date">
     <label id="boxEstorno" class="linha" style="justify-content:flex-start"><input type="checkbox" id="estorno" style="width:auto"> <span id="lbEstorno"></span></label>
@@ -190,14 +196,22 @@ function orcamentoDoMes(mes, itens) {
     const filhos = dados.categorias.filter(c => c !== t && !ehMae(c) && topo(c) === t)
       .map(c => ({ cat: c.cat, real: v(real, c), prev: v(prev, c) }));
     const sf = filhos.reduce((s, x) => s + x.prev, 0);
+    if (sf <= 0.004 && v(prev, t) > 0.004) filhos.forEach(x => x.herda = t.cat);
     return { cat: t.cat, filhos, enc: enc.has(chaveCat(t.cat)),
       real: v(real, t) + filhos.reduce((s, x) => s + x.real, 0), prev: sf > 0.004 ? sf : v(prev, t) };
   });
 }
 
-const estourou = x => x.prev > 0.004 && x.real - x.prev > 0.004;
+// Gasto sem orçamento também é estouro
+const estourou = x => !x.herda && x.real - x.prev > 0.004;
+function status(x) {
+  if (estourou(x)) return 'vermelho';
+  if (x.prev <= 0.004) return 'cinza';
+  return x.real / x.prev >= 0.8 ? 'amarelo' : 'verde';
+}
 function situacao(x) {
-  if (x.prev <= 0.004) return 'sem orçamento neste mês';
+  if (x.herda) return `no orçamento de ${esc(x.herda)}`;
+  if (x.prev <= 0.004) return estourou(x) ? `<b class="neg">estourou ${brl(x.real)} (sem orçamento)</b>` : 'sem orçamento neste mês';
   const resta = x.prev - x.real;
   if (resta < -0.004) return `<b class="neg">estourou ${brl(-resta)}</b>`;
   return resta < 0.005 ? '<b>no limite</b>' : `<b class="pos">faltam ${brl(resta)}</b>`;
@@ -240,14 +254,17 @@ function desenharSaldoOrc(grupos, mes) {
   const sub = g.filhos.find(s => s.cat === f.cat);
   const regras = dados.regras || { principal: 'Carteira' };
   el.innerHTML = `<label>Orçamento de ${esc(nomeMes(mes))}</label><div class="orc">`
-    + (sub && sub.prev > 0.004 ? medidor(sub.cat, sub) + `<div class="filha">${medidor(g.cat, g)}</div>` : medidor(g.cat, g))
+    + (sub && !sub.herda ? medidor(sub.cat, sub) + `<div class="filha">${medidor(g.cat, g)}</div>` : medidor(g.cat, g))
     + (chaveCat(f.conta) !== chaveCat(regras.principal) ? `<div class="mut" style="margin-top:6px">Lançamentos na conta ${esc(f.conta)} não entram no orçamento.</div>` : '') + '</div>';
 }
 
 // Categorias agrupadas: cada mãe com as subcategorias logo abaixo; as mais usadas primeiro
 function desenharCategorias(grupoOrc) {
   const chave = chaveCat;
-  const estouradas = new Set(grupoOrc.flatMap(g => [g, ...g.filhos]).filter(estourou).map(x => x.cat));
+  // Cor de cada botão; a subcategoria que usa o orçamento da mãe recebe a cor da mãe
+  const cores = new Map();
+  grupoOrc.forEach(g => { cores.set(g.cat, status(g)); g.filhos.forEach(s => cores.set(s.cat, status(s.herda ? g : s))); });
+  $('legenda').hidden = !(f.tipo === 'despesa' && cores.size);
   const mapa = new Map(dados.categorias.map(c => [chave(c.cat), c]));
   const ehMae = c => c.nivel === 'categoria' || !c.mae;
   const topo = c => { let x = c, g = 0; while (x && !ehMae(x) && g++ < 10) x = mapa.get(chave(x.mae)); return x && ehMae(x) ? x : c; };
@@ -262,7 +279,7 @@ function desenharCategorias(grupoOrc) {
   const uso = n => dados.uso[n] || 0;
   const ordem = (a, b) => uso(b) - uso(a) || a.localeCompare(b, 'pt-BR');
   const total = g => g.subs.reduce((s, n) => s + uso(n), uso(g.mae));
-  const botao = (n, classe) => `<button type="button" class="${classe}${n === f.cat ? ' on' : ''}${f.tipo === 'despesa' && estouradas.has(n) ? ' estourou' : ''}" data-c="${esc(n)}" aria-pressed="${n === f.cat}">${esc(n)}</button>`;
+  const botao = (n, classe) => `<button type="button" class="${classe}${n === f.cat ? ' on' : ''}${f.tipo === 'despesa' && cores.get(n) === 'vermelho' ? ' estourou' : ''}" data-c="${esc(n)}"${f.tipo === 'despesa' && cores.has(n) ? ` data-s="${cores.get(n)}" title="${cores.get(n)}"` : ''} aria-pressed="${n === f.cat}">${esc(n)}</button>`;
   const todos = [...grupos.values()].sort((a, b) => total(b) - total(a) || a.mae.localeCompare(b.mae, 'pt-BR'));
   // Primeiro os grupos com subcategorias, depois as categorias sem subdivisão
   $('selCat').innerHTML = todos.filter(g => g.subs.length).map(g =>
@@ -318,7 +335,7 @@ function desenhar() {
     const quando = r.data.split('-').reverse().join('/');
     return `<div class="item"><div><b>${t ? 'Transferência' : esc(de.cat)}</b><div class="mut">${quando} · ${esc(de.conta)}${para ? ' → ' + esc(para.conta) : ''}${r.pendente ? ' · ⏳ pendente' : ''}</div></div>
       <div class="linha"><span class="${t ? '' : de.valor < 0 ? 'neg' : 'pos'}">${brl(t ? para.valor : de.valor)}</span>
-      <span class="acoes">${r.id ? '<button type="button" data-a="e" aria-label="Editar">✎</button><button type="button" data-a="x" aria-label="Excluir">🗑</button>' : ''}</span></div></div>`;
+      <span class="acoes">${r.id && !(dados.congelados || []).includes(Number(r.data.slice(0, 4))) ? '<button type="button" data-a="e" aria-label="Editar">✎</button><button type="button" data-a="x" aria-label="Excluir">🗑</button>' : ''}</span></div></div>`;
   }).join('') || '<p class="mut">Nada por aqui ainda.</p>';
   [...$('lista').querySelectorAll('button')].forEach(b => {
     const r = itens[[...$('lista').children].indexOf(b.closest('.item'))];
