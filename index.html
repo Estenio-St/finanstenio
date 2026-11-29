@@ -52,6 +52,14 @@ label{display:block;margin:14px 0 6px}
 [data-s=vermelho]::after,.ponto.vermelho{background:var(--err)}
 [data-s=cinza]::after,.ponto.cinza{background:#77707f}
 #legenda{display:flex;flex-wrap:wrap;gap:4px 12px;margin-bottom:8px;font-size:12px;color:var(--mut)}
+#abrirCalc{font-size:24px;padding:0 16px}
+#calc{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:10px;margin-top:8px}
+#cExpr{min-height:22px;text-align:right;word-break:break-all;color:var(--mut)}
+#cRes{text-align:right;font-size:28px;font-weight:700;margin:2px 0 8px}
+#cTeclas{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;touch-action:manipulation}
+#cTeclas button{font-size:22px;padding:12px 0}
+#cTeclas button.op{color:var(--y);font-weight:700}
+#cUsar{background:var(--y);color:#1a1610;font-weight:700;border:0}
 .aviso{background:var(--card);border:1px solid var(--err);border-radius:10px;padding:10px;margin-top:8px}
 #toast{position:fixed;left:16px;right:16px;top:12px;background:var(--y);color:#1a1610;border-radius:10px;padding:12px;text-align:center;font-weight:700}
 [hidden]{display:none!important}
@@ -85,7 +93,13 @@ label{display:block;margin:14px 0 6px}
       <button type="button" data-t="receita">Receita</button>
       <button type="button" data-t="transferencia">Transferência</button>
     </div>
-    <label for="valor">Valor (R$)</label><input id="valor" inputmode="numeric" placeholder="0,00">
+    <label for="valor">Valor (R$)</label>
+    <div class="linha"><input id="valor" inputmode="numeric" placeholder="0,00"><button type="button" id="abrirCalc" aria-label="Calculadora" aria-expanded="false" style="align-self:stretch">🧮</button></div>
+    <div id="calc" hidden>
+      <div id="cExpr"></div><div id="cRes" role="status"></div>
+      <div id="cTeclas"></div>
+      <div class="linha" style="margin-top:8px"><button type="button" id="cFechar" style="flex:1">Cancelar</button><button type="button" id="cUsar" style="flex:2">Usar valor</button></div>
+    </div>
     <label id="lbConta">Conta</label><div class="chips" id="selConta"></div>
     <div id="boxDestino"><label>Para a conta</label><div class="chips" id="selDestino"></div></div>
     <div id="boxCat"><label>Categoria</label><div id="legenda" hidden><span><i class="ponto verde"></i> sobrando</span><span><i class="ponto amarelo"></i> no limite (80% ou mais)</span><span><i class="ponto vermelho"></i> estourou</span><span><i class="ponto cinza"></i> sem orçamento</span></div><div class="chips" id="selCat"></div></div>
@@ -400,7 +414,7 @@ function enfileirar(op) {
   fila.push(op); desenhar(); sincronizar(); return true;
 }
 
-function limparForm() { f.id = ''; f.cat = ''; $('valor').value = ''; $('data').value = hoje(); $('estorno').checked = false; }
+function limparForm() { fecharCalc(); f.id = ''; f.cat = ''; $('valor').value = ''; $('data').value = hoje(); $('estorno').checked = false; }
 
 async function sincronizar() {
   if (enviando || !cfg.url || !cfg.token || !navigator.onLine) { desenhar(); return; }
@@ -434,6 +448,7 @@ $('valor').oninput = e => {
 };
 $('form').onsubmit = e => {
   e.preventDefault();
+  if (!$('calc').hidden) return toast('Toque em “Usar valor” na calculadora');
   const valor = Number($('valor').value.replace(/\D/g, '')) / 100, transf = f.tipo === 'transferencia';
   if (!valor) return toast('Informe o valor');
   if (!f.conta) return toast('Conecte o app em ⚙ para carregar as contas');
@@ -448,6 +463,68 @@ $('form').onsubmit = e => {
   limparForm();
   if (enfileirar(op)) { toast('Salvo ✓'); voltar(); } else { f = antes; desenhar(); }
 };
+// ---------- Calculadora ----------
+let expr = '', pronto = false;   // pronto: acabou de apertar "=", o próximo número começa uma conta nova
+const OPERADORES = '+−×÷';
+const formata = n => n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+// Calcula respeitando × e ÷ antes de + e −. Operador sobrando no fim é ignorado; null = não dá para calcular.
+function calcular(texto) {
+  const t = texto.replace(/[+−×÷,]+$/, '').match(/\d*,?\d+|\d+,?|[+−×÷]/g);
+  if (!t) return null;
+  const num = s => Number(s.replace(',', '.'));
+  let total = 0, sinal = 1, termo = num(t[0]);
+  for (let i = 1; i < t.length; i += 2) {
+    const op = t[i], n = num(t[i + 1]);
+    if (op === '×') termo *= n;
+    else if (op === '÷') termo /= n;
+    else { total += sinal * termo; sinal = op === '+' ? 1 : -1; termo = n; }
+  }
+  total += sinal * termo;
+  return Number.isFinite(total) ? Math.round((total + Math.sign(total) * 1e-9) * 100) / 100 : null;
+}
+
+function tecla(k) {
+  const ultimo = expr.slice(-1), atual = expr.split(/[+−×÷]/).pop();
+  if (k === 'C') expr = '';
+  else if (k === '⌫') expr = expr.slice(0, -1);
+  else if (k === '=') { const r = calcular(expr); if (r !== null && r >= 0) { expr = String(r.toFixed(2)).replace('.', ','); pronto = true; mostrarCalc(); return; } }
+  else if (OPERADORES.includes(k)) { if (expr) expr = (OPERADORES.includes(ultimo) ? expr.slice(0, -1) : expr.replace(/,$/, '')) + k; }
+  else {
+    if (pronto) expr = '';
+    const parte = pronto ? '' : atual;
+    if (k === ',') { if (!parte.includes(',')) expr += parte ? ',' : '0,'; }
+    else if (!/,\d\d$/.test(parte) && parte.replace(',', '').length < 11 && expr.length < 120) expr = (parte === '0' ? expr.slice(0, -1) : expr) + k;
+  }
+  pronto = false; mostrarCalc();
+}
+
+function mostrarCalc() {
+  const r = calcular(expr);
+  $('cExpr').textContent = expr.replace(/[+−×÷]/g, ' $& ');
+  $('cRes').textContent = r === null ? (expr ? 'Conta inválida' : 'R$ 0,00') : brl(r);
+  $('cRes').className = r < 0 ? 'neg' : '';
+}
+function fecharCalc() { $('calc').hidden = true; $('salvar').hidden = false; $('abrirCalc').setAttribute('aria-expanded', 'false'); }
+
+$('cTeclas').innerHTML = ['C', '⌫', '÷', '×', '7', '8', '9', '−', '4', '5', '6', '+', '1', '2', '3', '=', '0', ','].map(k =>
+  `<button type="button" class="${OPERADORES.includes(k) || k === '=' ? 'op' : ''}" data-k="${k}"${k === '⌫' ? ' aria-label="Apagar"' : ''}${k === '0' ? ' style="grid-column:span 2"' : ''}>${k}</button>`).join('');
+$('cTeclas').onclick = e => { const k = e.target.dataset.k; if (k) tecla(k); };
+$('abrirCalc').onclick = () => {
+  if (!$('calc').hidden) return fecharCalc();
+  // Começa com o valor que já está no campo, para somar ou descontar
+  expr = $('valor').value.replace(/\./g, ''); pronto = !!expr;
+  $('calc').hidden = false; $('salvar').hidden = true; $('abrirCalc').setAttribute('aria-expanded', 'true');
+  $('valor').blur(); mostrarCalc();
+};
+$('cFechar').onclick = fecharCalc;
+$('cUsar').onclick = () => {
+  const r = calcular(expr);
+  if (r === null || r <= 0) return toast('O resultado precisa ser maior que zero');
+  if (r >= 1e9) return toast('Valor grande demais');
+  $('valor').value = formata(r); fecharCalc(); desenhar();
+};
+
 $('cancelar').onclick = () => { limparForm(); desenhar(); voltar(); };
 // Depois de editar pelo histórico, volta ao mesmo ponto da lista
 function voltar() { if (volta === false) return; const y = volta; volta = false; tela = 'hist'; f.tipo = 'despesa'; f.conta = ler('conta', ''); desenhar(); scrollTo(0, y); }
