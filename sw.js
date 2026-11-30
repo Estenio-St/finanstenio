@@ -1,5 +1,5 @@
 // Guarda os arquivos do app para abrir sem internet. Ao alterar o app, aumente a versão.
-const V = 'lancar-v7';
+const V = 'lancar-v8';
 const ARQ = ['./', 'index.html', 'manifest.webmanifest', 'icone-192.png', 'icone-512.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.addAll(ARQ)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys()
